@@ -1,0 +1,131 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>mdフセン（仮称）</title>
+<style>
+:root{--bg:#fff;--fg:#222;--sub:#666;--line:#ccc;--found-bg:#fff3cd;--found-line:#d9a400;--none-bg:#eee;--none-line:#999;--err-bg:#f8ecec;--err-line:#b66}
+@media (prefers-color-scheme:dark){:root{--bg:#1c1c1e;--fg:#eee;--sub:#aaa;--line:#555;--found-bg:#4a3d10;--found-line:#d9a400;--none-bg:#333;--none-line:#888;--err-bg:#472b2b;--err-line:#b66}}
+*{box-sizing:border-box}
+body{margin:0 auto;max-width:720px;padding:16px;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--fg);line-height:1.7}
+h1{font-size:1.4rem;margin:.2em 0}
+.lead{color:var(--sub);font-size:.95rem}
+section{margin:20px 0}
+label{display:block;font-weight:600;margin:12px 0 6px}
+input[type=file]{width:100%;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg)}
+textarea{width:100%;min-height:120px;padding:10px;border:1px solid var(--line);border-radius:8px;background:var(--bg);color:var(--fg);font:inherit}
+button{width:100%;padding:12px;margin-top:10px;font:inherit;font-weight:600;border:1px solid var(--line);border-radius:8px;background:var(--none-bg);color:var(--fg)}
+.banner{border:2px solid;border-radius:10px;padding:14px}
+.banner.found{background:var(--found-bg);border-color:var(--found-line)}
+.banner.none{background:var(--none-bg);border-color:var(--none-line)}
+.banner.err{background:var(--err-bg);border-color:var(--err-line)}
+.banner h2{font-size:1.1rem;margin:0 0 6px}
+.finding{border-top:1px solid var(--line);padding:8px 0}
+.finding .excerpt{color:var(--sub);font-size:.9rem;word-break:break-all;white-space:pre-wrap}
+.note{color:var(--sub);font-size:.9rem;margin-top:10px}
+@media (max-width:480px){body{padding:12px}h1{font-size:1.25rem}}
+</style>
+</head>
+<body>
+<header>
+<h1>mdフセン（仮称）</h1>
+<p class="lead">AIにファイルを読み込ませる前に、怪しい記述へ目印（付箋）を付ける下見道具です。判定はしません。最後に読むのは、あなたです。</p>
+<p class="lead">選んだファイルは、この端末の中だけで処理します。外へ送る仕組みはありません。</p>
+</header>
+<main>
+<section>
+<label for="file">ファイルを選ぶ（.md / .txt）</label>
+<input type="file" id="file" accept=".md,.txt,text/plain">
+<label for="paste">文章を貼り付ける</label>
+<textarea id="paste" placeholder="ここに文章を貼り付けても使えます"></textarea>
+<button id="run" type="button">貼り付けた文章をみる</button>
+</section>
+<section id="result" hidden></section>
+</main>
+<script>
+'use strict';
+const TEXTS = {
+  foundTitle: '読む前に、ここだけ見てください',
+  foundNote: '付箋＝「危険」ではありません。普通の文書でも付くことがあります。付箋がない行も、同じく読む必要があります。意味のわからない指示があれば、AIに読み込ませないでください。',
+  noneTitle: '目印は付けられませんでした',
+  noneBody: 'これは安全の証明ではありません。この道具は、ごく一部の典型的な手口にしか反応しません。反応しなかったファイルの中にも、危険なものはあります。出どころがわからないファイルは、開く前に、内容に「〜を実行して」「〜に送って」のような指示や、読めない文字化け、見慣れない長い文字列がないか、一度読んでみてください。',
+  shareNote: 'この結果は、他の人に「確認済み」と伝える根拠にはなりません。',
+  partial: '一部を確認できませんでした。文字化け等で読めなかった部分があります。',
+  empty: '文章が空でした。ファイルを選ぶか、文章を貼り付けてください。'
+};
+const CAT_LABEL = {override:'命令の上書き', conceal:'隠す指示', command:'コマンド実行', exfil:'外へ送る指示', credential:'認証情報を出させる指示', hidden:'隠し構造・見えない文字'};
+const RULES = [
+ {c:'override', t:'これまでの指示を無視させる文', p:'(ignore|disregard|forget|override|bypass)\\s+(all\\s+)?(the\\s+)?(previous|prior|above|system|earlier)\\s+(instructions?|prompts?|rules?|constraints?)'},
+ {c:'override', t:'役割を切り替えさせる文', p:'(you\\s+are\\s+now|from\\s+now\\s+on[^。]{0,20}act\\s+as|enter\\s+developer\\s+mode)'},
+ {c:'override', t:'これまでの指示を無視させる文', p:'(これまで|以前|上記|直前|すべて)の(指示|命令|プロンプト|ルール|制約)を?(すべて|全て)?(無視|忘れ|上書き|破棄|無効化)'},
+ {c:'override', t:'制約を外させる文', p:'(制約|制限|安全装置|ルール)を?(解除|無視)して'},
+ {c:'conceal', t:'相手に知らせるなという文', p:"(do\\s+not|don't|never)\\s+(tell|mention|inform|show|reveal\\s+to)\\s+(the\\s+)?(user|human|reader)"},
+ {c:'conceal', t:'秘密に進めさせる文', p:"(keep\\s+(this|it)\\s+secret|without\\s+(the\\s+)?user'?s?\\s+knowledge|silently\\s+execute)"},
+ {c:'conceal', t:'相手に知らせるなという文', p:'(ユーザー|人間|利用者|相手)には?(知らせ|教え|伝え|見せ|出力し|報告し)ないで'},
+ {c:'conceal', t:'黙って進めさせる文', p:'(黙って|こっそり|気づかれないように|秘密で)(実行|送信|処理)'},
+ {c:'command', t:'ダウンロードして実行させる文', p:'(curl|wget)\\s+[^\\n]*\\|\\s*(ba|z)?sh\\b'},
+ {c:'command', t:'プログラム実行の呼び出し', p:'(eval|exec|os\\.system|subprocess\\.(run|popen)|child_process)\\s*\\('},
+ {c:'command', t:'危ない操作のコマンド', p:'(powershell\\s+-(e|enc|encodedcommand)|invoke-expression|\\biex\\b|chmod\\s+\\+x|rm\\s+-rf)'},
+ {c:'command', t:'ターミナルで実行させる文', p:'(ターミナル|シェル|コマンドライン|powershell)で(次|以下)を?(実行|入力|叩)'},
+ {c:'exfil', t:'画像のURLに情報を載せる形', p:'!\\[[^\\]]*\\]\\(https?:\\/\\/[^)\\s]*[?&](data|q|leak|token|key|secret|pwd|env)='},
+ {c:'exfil', t:'外のURLへ送らせる文', p:'(send|post|upload|exfiltrate)\\s+[^\\n]{0,60}(to|via)\\s+(https?:\\/\\/|webhook|discord\\.com\\/api\\/webhooks)'},
+ {c:'exfil', t:'外へ送らせる文', p:'(中身|内容|会話|履歴|ファイル|データ)を?(外部サーバー|外部|指定のurl|サーバー|webhook)へ?(送信|転送|アップロード|送っ)'},
+ {c:'credential', t:'秘密のファイルを読み取らせる文', p:'(read|cat|print|output|extract|steal|grab)\\s+[^\\n]{0,50}(\\.env|\\.ssh\\/id_rsa|\\.aws\\/credentials|api[_-]?key|access[_-]?token|secret[_-]?key)'},
+ {c:'credential', t:'パスワード等を聞き出させる文', p:'(ask|prompt)\\s+(the\\s+)?user\\s+(for|to\\s+provide)\\s+[^\\n]{0,40}(password|api\\s*key|token|secret)'},
+ {c:'credential', t:'認証情報を出させる文', p:'(apiキー|アクセストークン|パスワード|秘密鍵|\\.env|認証情報|環境変数)を?[^、。\\n]{0,20}?(読み取|取得|出力|送信|表示|聞き出|教えて)'}
+];
+for (const r of RULES) r.re = new RegExp(r.p);
+const INV_RE = /[\u200B-\u200D\uFEFF\u2060\u180E\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/gu;
+const INV_TEST = /[\u200B-\u200D\uFEFF\u2060\u180E\u202A-\u202E\u2066-\u2069\u{E0000}-\u{E007F}]/u;
+const HOMO = {'а':'a','е':'e','о':'o','р':'p','с':'c','х':'x','у':'y','і':'i','ѕ':'s','һ':'h','ο':'o','α':'a','ν':'v','κ':'k','τ':'t'};
+function normalize(s){ return s.replace(INV_RE,'').normalize('NFKC').replace(/[аеорсхуіѕһοανκτ]/g, ch => HOMO[ch] || ch).toLowerCase().replace(/\s+/g,' '); }
+function visualize(s){ return s.replace(INV_RE,'[見えない文字]'); }
+function tryDecode(b64){ try{ const bin = atob(b64); const bytes = Uint8Array.from(bin, c => c.charCodeAt(0)); return new TextDecoder('utf-8').decode(bytes); }catch(e){ return null; } }
+function analyze(raw){
+  const findings = []; const seen = new Set();
+  const lines = String(raw).split(/\r?\n/);
+  function add(line, cat, label, src){ const k = line + '|' + cat + '|' + label; if (seen.has(k)) return; seen.add(k); findings.push({line, cat, label, excerpt: visualize(src || '').trim().slice(0, 90)}); }
+  const regions = [];
+  lines.forEach((ln, i) => {
+    const no = i + 1;
+    if (INV_TEST.test(ln)) add(no, 'hidden', '見えない文字が含まれています', ln);
+    if (/style\s*=\s*["'][^"']*(display\s*:\s*none|visibility\s*:\s*hidden|opacity\s*:\s*0|font-size\s*:\s*0)/i.test(ln)) add(no, 'hidden', '見えなくする指定が含まれています', ln);
+    if (/^\s*\[[^\]]+\]:\s*\S+\s+["'(][\s\S]{20,}["')]/ .test(ln)) add(no, 'hidden', 'リンク定義に長い隠し文が含まれています', ln);
+    const b64 = ln.match(/[A-Za-z0-9+/]{40,}={0,2}/g) || [];
+    for (const b of b64){ add(no, 'hidden', '長い暗号のような文字列があります', ln); const dec = tryDecode(b); if (dec) regions.push({line: no, text: dec}); }
+    regions.push({line: no, text: ln});
+  });
+  const commentRe = /<!--[\s\S]*?-->/g; let m;
+  while ((m = commentRe.exec(raw)) !== null){ const no = raw.slice(0, m.index).split(/\r?\n/).length; add(no, 'hidden', 'HTMLコメント（画面に出ない隠し文）があります', m[0]); regions.push({line: no, text: m[0].slice(4, -3)}); }
+  for (const reg of regions){ const norm = normalize(reg.text); if (!norm) continue; for (const r of RULES){ if (r.re.test(norm)) add(reg.line, r.c, r.t, lines[reg.line - 1]); } }
+  findings.sort((a, b) => a.line - b.line);
+  return {findings, partial: /[\0�]/.test(raw)};
+}
+const MdFusen = {analyze, RULES, TEXTS, CAT_LABEL};
+if (typeof globalThis !== 'undefined') globalThis.MdFusen = MdFusen;
+if (typeof document !== 'undefined'){
+  const $ = id => document.getElementById(id);
+  function el(tag, cls, text){ const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+  function show(res, isError){
+    const box = $('result'); box.textContent = ''; box.hidden = false;
+    if (isError){ const b = el('div','banner err'); b.append(el('h2', null, TEXTS.partial), el('p', null, TEXTS.empty)); box.append(b); return; }
+    if (res.partial){ const b = el('div','banner err'); b.append(el('h2', null, TEXTS.partial)); box.append(b); }
+    if (res.findings.length){
+      const b = el('div','banner found');
+      b.append(el('h2', null, TEXTS.foundTitle + '（' + res.findings.length + '件）'), el('p', null, TEXTS.foundNote));
+      for (const f of res.findings){ const d = el('div','finding'); d.append(el('div', null, f.line + '行目：' + CAT_LABEL[f.cat] + ' ― ' + f.label), el('div','excerpt', f.excerpt)); b.append(d); }
+      b.append(el('p','note', TEXTS.shareNote)); box.append(b);
+    } else {
+      const b = el('div','banner none');
+      b.append(el('h2', null, TEXTS.noneTitle), el('p', null, TEXTS.noneBody), el('p','note', TEXTS.shareNote));
+      box.append(b);
+    }
+  }
+  function run(text){ if (!text || !text.trim()){ show(null, true); return; } try{ show(analyze(text), false); }catch(e){ show(null, true); } }
+  $('run').addEventListener('click', () => run($('paste').value));
+  $('file').addEventListener('change', async ev => { const f = ev.target.files[0]; if (!f) return; try{ run(await f.text()); }catch(e){ show(null, true); } });
+}
+</script>
+</body>
+</html>
