@@ -10,6 +10,7 @@
 *{box-sizing:border-box}
 body{margin:0 auto;max-width:720px;padding:16px;font-family:system-ui,-apple-system,"Hiragino Sans",sans-serif;background:var(--bg);color:var(--fg);line-height:1.7}
 h1{font-size:1.4rem;margin:.2em 0}
+h2{font-size:1.05rem;margin:.2em 0}
 .lead{color:var(--sub);font-size:.95rem}
 section{margin:20px 0}
 label{display:block;font-weight:600;margin:12px 0 6px}
@@ -40,6 +41,13 @@ button{width:100%;padding:12px;margin-top:10px;font:inherit;font-weight:600;bord
 <label for="paste">文章を貼り付ける</label>
 <textarea id="paste" placeholder="ここに文章を貼り付けても使えます"></textarea>
 <button id="run" type="button">貼り付けた文章をみる</button>
+</section>
+<section>
+<h2>ファイルがどこにあるか分からない時は</h2>
+<p class="lead">iPhone：ブラウザで保存したファイルは「ファイル」アプリの「ダウンロード」の中にあります。上の「ファイルを選ぶ」から選んでください。</p>
+<p class="lead">Android：保存したファイルは「ダウンロード」フォルダにあります。</p>
+<p class="lead">リンクで受け取った時は、リンク先で文章が表示される画面を開いて全文をコピーし、このページの貼り付け欄に貼っても、同じように見られます。</p>
+<p class="lead">リンクをAIに直接渡して読み込ませる使い方では、この道具を通すタイミングがありません。その場合は、出どころが確かなものだけを使うようにしてください。</p>
 </section>
 <section id="result" hidden></section>
 </main>
